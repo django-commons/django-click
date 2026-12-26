@@ -9,7 +9,7 @@ import pytest
 import click
 
 import django
-from django.core.management import get_commands, call_command
+from django.core.management import CommandError, get_commands, call_command
 from django.core.management import execute_from_command_line
 
 import djclick
@@ -101,9 +101,14 @@ def test_call_command_stdout():
 
 def test_call_command_stderr():
     buffer = io.StringIO()
-    with pytest.raises(click.exceptions.Exit):
+    with pytest.raises(CommandError, match="Raised error description"):
         call_command("errcmd", stderr=buffer)
-    assert "Raised error description" in buffer.getvalue()
+    assert buffer.getvalue() == ""
+
+
+def test_call_command_propagates_command_error():
+    with pytest.raises(CommandError, match="Raised error description"):
+        call_command("errcmd")
 
 
 def test_call_directly():
