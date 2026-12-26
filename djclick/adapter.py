@@ -43,6 +43,8 @@ class DjangoCommandMixin:
         try:
             return super().invoke(ctx)
         except CommandError as e:
+            if not getattr(self, "_running_from_cli", False):
+                raise
             # Honor the --traceback flag
             if ctx.traceback:  # NOCOV
                 raise
@@ -57,6 +59,7 @@ class DjangoCommandMixin:
         Called when run from the command line.
         """
         prog_name = f"{os.path.basename(argv[0])} {argv[1]}"
+        self._running_from_cli = True
         try:
             # We won't get an exception here in standalone_mode=False
             exit_code = self.main(
@@ -75,6 +78,8 @@ class DjangoCommandMixin:
             # instead of an unhandled traceback.
             click.echo("Aborted!", file=sys.stderr)
             sys.exit(1)
+        finally:
+            self._running_from_cli = False
 
     def create_parser(self, progname, subcommand):
         """
