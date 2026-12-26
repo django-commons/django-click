@@ -7,8 +7,11 @@ def main():
 
 
 @main.command()
-def subcmd1():
+@click.option("--flag", is_flag=True)
+def subcmd1(flag):
     click.echo("SUB1")
+    if flag:
+        click.echo("FLAG")
 
 
 @main.command(name="subcmd3")

@@ -86,6 +86,44 @@ def test_call_command_kwargs_rename():
         call_command("testcmd", **{"raise": True})
 
 
+def test_call_command_standard_options():
+    call_command(
+        "testcmd",
+        verbosity=0,
+        traceback=True,
+        no_color=True,
+        skip_checks=False,
+    )
+
+
+def test_call_command_option_callback():
+    import sys
+    from io import StringIO
+
+    out = StringIO()
+    old_stdout = sys.stdout
+    sys.stdout = out
+    try:
+        call_command("ctxverbositycmd", verbosity=0)
+    finally:
+        sys.stdout = old_stdout
+    assert out.getvalue() == "0"
+
+
+def test_call_command_group_option():
+    import sys
+    from io import StringIO
+
+    out = StringIO()
+    old_stdout = sys.stdout
+    sys.stdout = out
+    try:
+        call_command("groupcmd", "subcmd1", flag=True)
+    finally:
+        sys.stdout = old_stdout
+    assert out.getvalue() == "group_command\nSUB1\nFLAG\n"
+
+
 def test_call_command_stdout():
     """
     `call_command`'s `stdout`/`stderr` stealth options should be accepted,

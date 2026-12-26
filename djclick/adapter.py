@@ -33,11 +33,83 @@ class DjangoCommandMixin:
     option_list = []
     base_stealth_options = ["stderr", "stdout"]
 
+    @staticmethod
+    def _keyword_names(param):
+        seen = set()
+        if param.name and param.name not in seen:
+            seen.add(param.name)
+            yield param.name, False
+        for opt in getattr(param, "opts", ()):
+            name = opt.lstrip("-").replace("-", "_")
+            if name and name not in seen:
+                seen.add(name)
+                yield name, False
+        for opt in getattr(param, "secondary_opts", ()):
+            name = opt.lstrip("-").replace("-", "_")
+            if name and name not in seen:
+                seen.add(name)
+                yield name, True
+
+    @classmethod
+    def _routable_names(cls, params):
+        return {
+            name for param in params for name, _negated in cls._keyword_names(param)
+        }
+
+    def _all_routable_names(self):
+        names = set(self._routable_names(self.params))
+        if isinstance(self, click.Group):
+            for command in self.commands.values():
+                names.update(self._routable_names(command.params))
+        return names
+
     @property
     def stealth_options(self):
-        return sum(
-            ([p.name] + [i.lstrip("-") for i in p.opts] for p in self.params), [],
+        names = set(self.base_stealth_options)
+        names.add("skip_checks")
+        names.update(self._all_routable_names())
+        return sorted(names)
+
+    @staticmethod
+    def _as_argv(param, value):
+        if isinstance(param, click.Argument):
+            raise TypeError(
+                f"'{param.name}' cannot be passed to call_command as a keyword."
+            )
+        if value is None:
+            return []
+        primary = next(
+            (opt for opt in param.opts if opt.startswith("--")), param.opts[0]
         )
+        if getattr(param, "is_flag", False):
+            if value:
+                return [primary]
+            return [param.secondary_opts[0]] if param.secondary_opts else []
+        if getattr(param, "multiple", False):
+            values = value if isinstance(value, (list, tuple)) else [value]
+            return [
+                item
+                for val in values
+                for item in (primary, str(val))
+            ]
+        if getattr(param, "nargs", 1) != 1:
+            values = value if isinstance(value, (list, tuple)) else [value]
+            return [primary, *[str(val) for val in values]]
+        return [primary, str(value)]
+
+    @classmethod
+    def _keyword_argv(cls, params, kwargs):
+        argv = []
+        for param in params:
+            for name, negated in cls._keyword_names(param):
+                if name not in kwargs:
+                    continue
+                value = kwargs.pop(name)
+                if negated and not value:
+                    break
+                argv.extend(cls._as_argv(param, not bool(value) if negated else value))
+                break
+        return argv
 
     def invoke(self, ctx):
         try:
@@ -100,6 +172,14 @@ class DjangoCommandMixin:
         """
         # Remove internal Django command handling machinery
         kwargs.pop("skip_checks", None)
+        kwargs.pop("args", None)
+        if kwargs.pop("force_color", False):
+            color_param = next(
+                (param for param in self.params if param.name == "color"), None
+            )
+            if color_param is not None:
+                # Route through click's --color option so its callback runs.
+                kwargs.setdefault("color", True)
         # `stdout`/`stderr` are Django's stealth options for capturing a
         # command's output (e.g. in tests) - they aren't real click
         # options, so redirect click's output to them here instead of
@@ -107,16 +187,20 @@ class DjangoCommandMixin:
         stdout = kwargs.pop("stdout", None)
         stderr = kwargs.pop("stderr", None)
         parent_ctx = click.get_current_context(silent=True)
-        with self.make_context("", list(args), parent=parent_ctx) as ctx:
-            # Rename kwargs to to the appropriate destination argument name
-            opt_mapping = dict(self.map_names())
-            arg_options = {
-                opt_mapping.get(key, key): value for key, value in kwargs.items()
-            }
-
-            # Update the context with the passed (renamed) kwargs
-            ctx.params.update(arg_options)
-
+        positional = [str(arg) for arg in args]
+        argv = [*self._keyword_argv(self.params, kwargs), *positional]
+        if isinstance(self, click.Group):
+            command = next(
+                (self.commands[arg] for arg in positional if arg in self.commands),
+                None,
+            )
+            if command is not None:
+                argv.extend(self._keyword_argv(command.params, kwargs))
+        if kwargs:
+            raise TypeError(
+                "Unknown option(s): %s" % ", ".join(sorted(kwargs))
+            )
+        with self.make_context("", argv, parent=parent_ctx) as ctx:
             # Invoke the command
             with contextlib.ExitStack() as stack:
                 if stdout is not None:
